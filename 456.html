@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<meta name="theme-color" content="#2563eb" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<title>Platformer + Quiz Coins (Arts/Sculpture)</title>
+<style>
+  :root {
+    --bg: #f6f8ff;
+    --ink: #0f172a;
+    --accent: #2563eb;   /* blue */
+    --accent-2: #06b6d4;
+    --ok: #22c55e;
+    --bad: #ef4444;
+    --panel: #ffffff;
+    --shadow: 0 10px 30px rgba(2,6,23,.12);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 16px/1.4 system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial, "Noto Sans", "Apple Color Emoji", "Segoe UI Emoji"; -webkit-font-smoothing: antialiased; overflow: hidden; }
+
+  /* Layout root uses dynamic viewport; JS sets precise height */
+  .wrap { display: grid; grid-template-rows: auto 1fr; height: 100dvh; min-height: 100svh; }
+
+  /* HUD / Top bar */
+  .hud { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .5rem .75rem; background: linear-gradient(180deg,#ffffffea,#ffffffd0 70%,#ffffff00); backdrop-filter: blur(6px); border-bottom: 1px solid #e5e7eb; }
+  .hud .left, .hud .right { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+  .badge { display: inline-flex; align-items: center; gap: .5rem; padding: .35rem .6rem; background: #fff; border: 1px solid #e5e7eb; border-radius: 999px; box-shadow: var(--shadow); font-weight: 600; }
+  .hearts { letter-spacing: .15rem; color: #ef4444; }
+  .coins  { color: #f59e0b; }
+  .btn { appearance: none; border: 0; border-radius: .75rem; padding: .55rem .9rem; font-weight: 700; background: var(--accent); color: #fff; box-shadow: var(--shadow); cursor: pointer; }
+  .btn.ghost { background: #fff; color: var(--ink); border: 1px solid #e5e7eb; }
+  .btn[disabled] { opacity:.6; cursor:not-allowed; }
+
+  /* Stage fills the visible height under the HUD (exact value set by JS) */
+  .stage { position: relative; display: grid; place-items: center; height: calc(100dvh - 64px); min-height: calc(100svh - 64px); }
+  canvas { width: 100%; height: 100%; display: block; background: linear-gradient(#c7eaff,#e8f3ff 50%, #f1f5f9 50.1%); }
+
+  /* Mobile controls */
+  .controls { position: absolute; inset: 0; pointer-events: none; z-index: 4; display: grid; grid-template-columns: 1fr 1fr; align-items: end; padding: 1rem; }
+  .cluster { display: flex; gap: .75rem; pointer-events: auto; }
+  .pad { width: 64px; height: 64px; border-radius: 1rem; background: #ffffffea; border: 1px solid #e5e7eb; box-shadow: var(--shadow); display: grid; place-items: center; font-weight: 900; user-select: none; touch-action: manipulation; }
+  .pad:active { transform: translateY(1px); }
+  @media (min-width: 900px) { .controls { display: none; } }
+
+  /* Modal (Quiz) */
+  .modal-scrim { position: fixed; inset: 0; background: rgba(2,6,23,.55); display: none; align-items: center; justify-content: center; z-index: 10000; }
+  .modal { width: min(680px, 92vw); background: var(--panel); border-radius: 1.25rem; padding: 1rem .75rem; box-shadow: 0 20px 60px rgba(2,6,23,.3); border: 1px solid #e5e7eb; }
+  .modal h2 { margin: .25rem .75rem .5rem; font-size: 1.1rem; }
+  .qtext { margin: .25rem .75rem 1rem; font-weight: 700; }
+  .choices { display: grid; gap: .5rem; margin: 0 .75rem 1rem; }
+  .choice { display: flex; gap: .6rem; align-items: flex-start; padding: .6rem .7rem; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: .75rem; cursor: pointer; }
+  .choice input { margin-top: .2rem; }
+  .feedback { min-height: 1.25rem; margin: 0 .75rem .75rem; font-weight: 700; }
+  .feedback.ok { color: var(--ok); }
+  .feedback.bad { color: var(--bad); }
+  .modal .actions { display: flex; gap: .5rem; justify-content: flex-end; padding: 0 .75rem .5rem; }
+
+  /* Overlays */
+  .overlay { position: fixed; inset: 0; display: none; place-items: center; z-index: 9999; background: rgba(2,6,23,.5); }
+  .card { width: min(560px, 92vw); background: #fff; border-radius: 1rem; padding: 1rem; border: 1px solid #e2e8f0; box-shadow: var(--shadow); text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <!-- HUD -->
+  <header class="hud" aria-label="Heads-up display">
+    <div class="left">
+      <div class="badge"><span>Lives</span> <span id="lives" class="hearts" aria-live="polite">♥♥♥</span></div>
+      <div class="badge"><span>Coins</span> <span id="coins" class="coins" aria-live="polite">0/10</span></div>
+    </div>
+    <div class="right">
+      <button id="pauseBtn" class="btn ghost" aria-pressed="false">Pause</button>
+      <button id="fsBtn" class="btn ghost" aria-pressed="false" title="Fullscreen">Fullscreen</button>
+      <span class="badge">Move: ← → / A D · Jump: Space · Pause: P</span>
+    </div>
+  </header>
+
+  <!-- Stage -->
+  <main class="stage">
+    <canvas id="game" aria-label="Platformer game canvas" role="img"></canvas>
+
+    <!-- Mobile Controls -->
+    <div id="touchCtrls" class="controls" aria-hidden="false">
+      <div class="cluster">
+        <button class="pad" id="leftBtn" aria-label="Move left">←</button>
+        <button class="pad" id="rightBtn" aria-label="Move right">→</button>
+      </div>
+      <div class="cluster" style="justify-content:end">
+        <button class="pad" id="jumpBtn" aria-label="Jump">⭡</button>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- QUIZ MODAL -->
+<div id="quizScrim" class="modal-scrim" role="dialog" aria-modal="true" aria-labelledby="quizTitle">
+  <div class="modal">
+    <h2 id="quizTitle">Art & Sculpture Quiz</h2>
+    <div id="quizQuestion" class="qtext">Question text</div>
+    <form id="quizForm" class="choices"></form>
+    <div id="quizFeedback" class="feedback" aria-live="polite"></div>
+    <div class="actions">
+      <button id="quizContinue" class="btn" style="display:none;">Continue</button>
+      <button id="quizConfirm" class="btn">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<!-- PAUSE OVERLAY -->
+<div id="pauseOverlay" class="overlay">
+  <div class="card">
+    <h1>Paused</h1>
+    <p>Press <b>P</b> or tap <b>Resume</b> to continue.</p>
+    <div style="display:flex; gap:.5rem; justify-content:center">
+      <button id="resumeBtn" class="btn">Resume</button>
+      <button id="restartBtnFromPause" class="btn">Restart</button>
+    </div>
+  </div>
+</div>
+
+<!-- GAME OVER -->
+<div id="gameOver" class="overlay">
+  <div class="card">
+    <h1>Game Over</h1>
+    <div class="stats" id="goStats"></div>
+    <button id="restartBtn" class="btn">Restart</button>
+  </div>
+</div>
+
+<!-- WIN -->
+<div id="win" class="overlay">
+  <div class="card">
+    <h1>You Win! 🎉</h1>
+    <div class="stats" id="winStats"></div>
+    <button id="restartBtnWin" class="btn">Play Again</button>
+  </div>
+</div>
+
+<!-- FS HELP (iOS fallback) -->
+<div id="fsHelp" class="overlay">
+  <div class="card">
+    <h2 style="margin-top:0">Fullscreen on iOS</h2>
+    <p>iOS Safari no permite fullscreen para páginas normales. Para jugar a pantalla completa:</p>
+    <ol style="text-align:left">
+      <li>Toque <b>Compartir</b> (icono cuadrado con flecha).</li>
+      <li>Elija <b>Añadir a pantalla de inicio</b>.</li>
+      <li>Abra el juego desde el icono (modo "Standalone").</li>
+    </ol>
+    <button id="fsHelpClose" class="btn">OK</button>
+  </div>
+</div>
+
+<script>
+/* ===========================
+   CONFIG & UTILITIES
+   =========================== */
+const CONFIG = {
+  world: { w: 4200, h: 1200, floor: 1000 },
+  gravity: 0.8, moveAccel: 1.2, maxVX: 6.25, jumpVy: -15,
+  coyoteMs: 110, bufferMs: 130, friction: 0.82, monsterDmgIframes: 500,
+  cameraSmooth: 0.08, coinsNeeded: 10, maxLives: 5
+};
+const GROUND_PAD = 72; // keep floor near bottom
+
+const $ = sel => document.querySelector(sel);
+const clamp = (v,min,max)=>Math.max(min,Math.min(max,v));
+const lerp = (a,b,t)=>a+(b-a)*t;
+const nowMs = ()=>performance.now();
+
+/* ===========================
+   INPUT (Keyboard + Touch)
+   =========================== */
+const keys = new Set();
+const Key = { Left:['ArrowLeft','a','A'], Right:['ArrowRight','d','D'], Jump:[' ','Space','w','W','ArrowUp'], Pause:['p','P'] };
+const isKey = (e, list)=>list.includes(e.key);
+window.addEventListener('keydown', (e)=>{
+  if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code) || [' ','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) e.preventDefault();
+  if (isKey(e, Key.Left)) keys.add('left');
+  if (isKey(e, Key.Right)) keys.add('right');
+  if (isKey(e, Key.Jump)) { keys.add('jump'); bufferedJump(); }
+  if (isKey(e, Key.Pause)) togglePause();
+});
+window.addEventListener('keyup', (e)=>{
+  if (isKey(e, Key.Left)) keys.delete('left');
+  if (isKey(e, Key.Right)) keys.delete('right');
+  if (isKey(e, Key.Jump)) keys.delete('jump');
+});
+
+// Mobile pads
+const pads = { left: $('#leftBtn'), right: $('#rightBtn'), jump: $('#jumpBtn') };
+const press = (k)=>keys.add(k);
+const release = (k)=>keys.delete(k);
+for (const [k,btn] of Object.entries(pads)) {
+  const dn = ()=>{ press(k); if(k==='jump') bufferedJump(); };
+  const up = ()=>release(k);
+  if(!btn) continue;
+  btn.addEventListener('touchstart', e=>{ e.preventDefault(); dn(); }, {passive:false});
+  btn.addEventListener('touchend', e=>{ e.preventDefault(); up(); }, {passive:false});
+  btn.addEventListener('mousedown', e=>{ e.preventDefault(); dn(); });
+  btn.addEventListener('mouseup', e=>{ e.preventDefault(); up(); });
+  btn.addEventListener('mouseleave', e=>{ e.preventDefault(); up(); });
+}
+
+/* ===========================
+   CANVAS & RENDER SETUP (visualViewport + DPR)
+   =========================== */
+const canvas = $('#game');
+const ctx = canvas.getContext('2d');
+let dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+
+function getVP(){
+  const vv = window.visualViewport;
+  return vv ? { w: vv.width, h: vv.height } : { w: window.innerWidth, h: window.innerHeight };
+}
+
+function resize(){
+  const hudH = document.querySelector('.hud')?.offsetHeight || 0;
+  const { w: vpW, h: vpH } = getVP();
+  const cssW = Math.max(320, Math.floor(vpW));
+  const cssH = Math.max(300, Math.floor(vpH - hudH));
+  const stage = document.querySelector('.stage');
+  stage.style.height = cssH + 'px';
+
+  dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+  canvas.width  = Math.round(cssW * dpr);
+  canvas.height = Math.round(cssH * dpr);
+  canvas.style.width  = cssW + 'px';
+  canvas.style.height = cssH + 'px';
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.imageSmoothingEnabled = false;
+}
+
+window.addEventListener('resize', ()=>setTimeout(resize, 0));
+window.addEventListener('orientationchange', ()=>setTimeout(resize, 100));
+window.addEventListener('pageshow', resize);
+if (window.visualViewport){
+  visualViewport.addEventListener('resize', ()=>setTimeout(resize, 0));
+  visualViewport.addEventListener('scroll', ()=>setTimeout(resize, 0));
+}
+document.addEventListener('fullscreenchange', resize);
+document.addEventListener('webkitfullscreenchange', resize);
+
+/* ===========================
+   FULLSCREEN (Android/desktop). iOS → ayuda
+   =========================== */
+const fsBtn = $('#fsBtn');
+const fsHelp = $('#fsHelp');
+const fsHelpClose = $('#fsHelpClose');
+fsHelpClose?.addEventListener('click', ()=> fsHelp.style.display='none');
+
+function isIOS(){ return /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1); }
+function isStandalone(){ return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone; }
+
+function enterFullscreen(el){
+  const req = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+  return req ? req.call(el) : Promise.reject();
+}
+function exitFullscreen(){
+  const ex = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+  return ex ? ex.call(document) : Promise.reject();
+}
+function inFullscreen(){ return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+
+if (fsBtn){
+  if (isIOS() && !isStandalone()){
+    fsBtn.textContent = 'Fullscreen (iOS help)';
+    fsBtn.addEventListener('click', ()=>{ fsHelp.style.display='grid'; });
+  } else {
+    // Fullscreen del documento entero para que el modal funcione
+    fsBtn.addEventListener('click', async ()=>{
+      try {
+        if (!inFullscreen()) {
+          const root = document.documentElement || document.body;
+          await enterFullscreen(root);
+          if (screen.orientation && screen.orientation.lock){ try { await screen.orientation.lock('landscape'); } catch(e){} }
+        } else {
+          await exitFullscreen();
+        }
+      } catch(e){ /* ignore */ }
+    });
+  }
+}
+
+/* ===========================
+   SPRITES (Player image)
+   =========================== */
+const PLAYER_IMG_SRC = "https://i.postimg.cc/PqMZR7ZW/Classroom.png"; // swap to data URI for full offline if needed
+const playerImg = new Image();
+playerImg.crossOrigin = "anonymous";
+let playerImgReady = false;
+playerImg.onload = ()=>{ playerImgReady = true; };
+playerImg.onerror = ()=>{ playerImgReady = false; };
+playerImg.src = PLAYER_IMG_SRC;
+
+/* ===========================
+   GAME STATE & ENTITIES
+   =========================== */
+const STATE = { RUN: 'run', PAUSE: 'pause', QUIZ: 'quiz', OVER:'over', WIN: 'win' };
+let gameState = STATE.RUN;
+
+const ui = {
+  lives: $('#lives'), coins: $('#coins'), pauseBtn: $('#pauseBtn'), touchCtrls: $('#touchCtrls'),
+  pauseOverlay: $('#pauseOverlay'), resumeBtn: $('#resumeBtn'), restartBtnPause: $('#restartBtnFromPause'),
+  over: $('#gameOver'), goStats: $('#goStats'), restartBtn: $('#restartBtn'),
+  win: $('#win'), winStats: $('#winStats'), restartBtnWin: $('#restartBtnWin'),
+  quizConfirm: $('#quizConfirm'), quizContinue: $('#quizContinue')
+};
+ui?.pauseBtn?.addEventListener('click', togglePause);
+ui?.resumeBtn?.addEventListener('click', ()=> setState(STATE.RUN));
+ui?.restartBtnPause?.addEventListener('click', ()=> restart());
+ui?.restartBtn?.addEventListener('click', ()=> restart());
+ui?.restartBtnWin?.addEventListener('click', ()=> restart());
+
+let autoResumeTimer = null; // single definition
+
+function setState(s) {
+  gameState = s;
+  ui.pauseOverlay.style.display = s===STATE.PAUSE ? 'grid' : 'none';
+  ui.over.style.display = s===STATE.OVER ? 'grid' : 'none';
+  ui.win.style.display = s===STATE.WIN ? 'grid' : 'none';
+  ui.touchCtrls.style.display = s===STATE.QUIZ ? 'none' : '';
+  ui.pauseBtn.setAttribute('aria-pressed', String(s===STATE.PAUSE));
+}
+function togglePause() { if (gameState === STATE.RUN) setState(STATE.PAUSE); else if (gameState === STATE.PAUSE) setState(STATE.RUN); }
+
+/* ===========================
+   LEVEL GEOMETRY
+   =========================== */
+const platforms = [];
+function addPlatform(x,y,w,h){ platforms.push({x,y,w,h}); }
+addPlatform(0, CONFIG.world.floor, CONFIG.world.w, 60);
+addPlatform(300, 900, 240, 24);
+addPlatform(650, 820, 220, 24);
+addPlatform(980, 740, 220, 24);
+addPlatform(1340, 820, 220, 24);
+addPlatform(1680, 900, 220, 24);
+addPlatform(2050, 820, 240, 24);
+addPlatform(2380, 740, 220, 24);
+addPlatform(2750, 820, 220, 24);
+addPlatform(3100, 900, 260, 24);
+addPlatform(3500, 820, 220, 24);
+
+/* = Flag (Goal) = */
+class Flag { constructor(x,y){ this.x=x; this.y=y; this.w=20; this.h=120; } aabb(){ return {x:this.x, y:this.y-this.h, w:this.w+30, h:this.h+20}; } draw(){ const c=ctx; const sx=worldToScreenX(this.x), sy=worldToScreenY(this.y); c.fillStyle="#374151"; c.fillRect(sx, sy-this.h, 6, this.h); c.fillStyle="#10b981"; c.beginPath(); c.moveTo(sx+6, sy-this.h+10); c.lineTo(sx+6+34, sy-this.h+26); c.lineTo(sx+6, sy-this.h+42); c.closePath(); c.fill(); c.fillStyle="#6b7280"; c.fillRect(sx-8, sy, 22, 8); } }
+const flag = new Flag(CONFIG.world.w - 160, CONFIG.world.floor);
+
+/* ===========================
+   MONSTERS
+   =========================== */
+class Monster { constructor(x,y,xmin,xmax,speed=1.25){ this.x=x; this.y=y; this.w=40; this.h=40; this.xmin=xmin; this.xmax=xmax; this.vx=speed; this.hitTimer=0; } update(dt){ this.x+=this.vx*dt; if(this.x<this.xmin){ this.x=this.xmin; this.vx=Math.abs(this.vx); } if(this.x+this.w>this.xmax){ this.x=this.xmax-this.w; this.vx=-Math.abs(this.vx); } if(this.hitTimer>0) this.hitTimer-=dt*16; } draw(){ const c=ctx; const sx=worldToScreenX(this.x), sy=worldToScreenY(this.y); c.fillStyle="#0ea5e9"; roundRect(c, sx, sy, this.w, this.h, 8); c.fill(); c.fillStyle="#fff"; c.fillRect(sx+10, sy+12, 8, 8); c.fillRect(sx+24, sy+12, 8, 8); c.fillStyle="#111827"; c.fillRect(sx+12, sy+14, 4, 4); c.fillRect(sx+26, sy+14, 4, 4); c.strokeStyle="rgba(14,165,233,.35)"; c.lineWidth=2; c.beginPath(); c.moveTo(worldToScreenX(this.xmin), sy+this.h+10); c.lineTo(worldToScreenX(this.xmax), sy+this.h+10); c.stroke(); } aabb(){ return {x:this.x,y:this.y,w:this.w,h:this.h}; } }
+const monsters = [ new Monster(520,880-40,300,540,1.0), new Monster(1500,800-40,1340,1560,1.35), new Monster(2700,800-40,2550,2870,1.6), new Monster(3380,800-40,3300,3600,1.45) ];
+
+/* ===========================
+   COINS & QUIZ
+   =========================== */
+class Coin { constructor(x,y,qIdx){ this.x=x; this.y=y; this.r=16; this.collected=false; this.qIdx=qIdx; this.disabled=false; this.bob=0; this.bdir=1; } update(dt){ this.bob += this.bdir*dt*0.03; if (this.bob>1){ this.bob=1; this.bdir=-1; } if (this.bob<0){ this.bob=0; this.bdir=1; } } draw(){ if (this.collected||this.disabled) return; const c=ctx; const sx=worldToScreenX(this.x), sy=worldToScreenY(this.y); const yy = sy - Math.sin(this.bob*Math.PI)*6; c.fillStyle="rgba(253,224,71,.35)"; c.beginPath(); c.arc(sx, sy+14, this.r*1.2, 0, Math.PI*2); c.fill(); c.fillStyle="#f59e0b"; c.beginPath(); c.arc(sx, yy, this.r, 0, Math.PI*2); c.fill(); c.lineWidth=3; c.strokeStyle="#fbbf24"; c.stroke(); c.fillStyle="#fff"; c.beginPath(); c.moveTo(sx, yy-6); c.lineTo(sx+4, yy); c.lineTo(sx, yy+6); c.lineTo(sx-4, yy); c.closePath(); c.fill(); } aabb(){ return {x:this.x-this.r,y:this.y-this.r,w:this.r*2,h:this.r*2}; } }
+
+const BANK = shuffle([
+  {q:"Which material is Michelangelo's 'David' carved from?", a:["Marble","Bronze","Granite","Limestone"], correct:0, why:"The statue was carved from a single block of Carrara marble."},
+  {q:"Auguste Rodin is best known for which sculpture?", a:["The Thinker","The Discus Thrower","Winged Victory","Venus de Milo"], correct:0, why:"Rodin's 'The Thinker' is an icon of modern sculpture."},
+  {q:"What term describes sculpture that projects slightly from a flat surface?", a:["In-the-round","Relief","Assemblage","Kinetic"], correct:1, why:"Relief sculpture remains attached to a background plane."},
+  {q:"Which movement used ready-made objects as art?", a:["Renaissance","Dada","Baroque","Romanticism"], correct:1, why:"Dada artists like Duchamp used everyday objects (readymades)."},
+  {q:"Henry Moore is famous for large abstract forms inspired by…", a:["Architecture","Nature & the human body","Machines","Mathematics"], correct:1, why:"Moore abstracted natural and human forms."},
+  {q:"A mobile by Alexander Calder is an example of…", a:["Kinetic art","Land art","Pop art","Op art"], correct:0, why:"Mobiles move with air currents—kinetic sculpture."},
+  {q:"Terracotta is a type of…", a:["Wood","Clay","Stone","Glass"], correct:1, why:"Terracotta literally means 'baked earth'—fired clay."},
+  {q:"Lost-wax is a method used to cast…", a:["Bronze","Marble","Wood","Plaster"], correct:0, why:"Lost-wax (cire perdue) is a bronze casting process."},
+  {q:"'Assemblage' in sculpture means…", a:["Carving stone","Modeling clay","Joining found objects","Blowing glass"], correct:2, why:"Assemblage combines found materials into a sculpture."},
+  {q:"Which culture created the moai statues?", a:["Maya","Rapa Nui (Easter Island)","Greek","Egyptian"], correct:1, why:"The Rapa Nui carved the moai on Easter Island."},
+  {q:"Relief on temple walls in ancient Egypt mainly depicts…", a:["Abstract patterns","Daily life & gods","Only landscapes","Calligraphy"], correct:1, why:"Egyptian reliefs depict gods, pharaohs, and daily scenes."},
+  {q:"Which tool is essential for stone carving?", a:["Chisel","Spindle","Palette knife","Brayer"], correct:0, why:"Chisels (with mallets) shape stone."},
+  {q:"'Pietà' represents…", a:["A battle scene","Mary holding Jesus","A royal coronation","A wedding"], correct:1, why:"The Pietà shows Mary cradling the body of Jesus."},
+  {q:"Which modern material allows light, translucent sculpture?", a:["Concrete","Granite","Resin","Basalt"], correct:2, why:"Clear or tinted resins transmit light."},
+  {q:"A sculpture viewable from all sides is called…", a:["Relief","In-the-round","Bas-relief","Fresco"], correct:1, why:"Free-standing, in-the-round: 360° viewing."},
+]);
+const SELECTED = BANK.slice(0, CONFIG.coinsNeeded);
+function shuffle(arr){ const a=[...arr]; for(let i=a.length-1;i>0;i--){ const j=(Math.random()* (i+1))|0; [a[i],a[j]]=[a[j],a[i]]; } return a; }
+
+const quiz = { scrim: $('#quizScrim'), form: $('#quizForm'), q: $('#quizQuestion'), fb: $('#quizFeedback'), confirm: $('#quizConfirm'), contBtn: $('#quizContinue'), currentCoin: null, currentQ: null,
+  open(coin){ this.currentCoin=coin; this.currentQ=SELECTED[coin.qIdx]; this.q.textContent=this.currentQ.q; this.fb.textContent=''; this.fb.className='feedback'; this.form.innerHTML=''; this.currentQ.a.forEach((opt,i)=>{ const id='opt_'+i+'_'+(Math.random()*1e6|0); const label=document.createElement('label'); label.className='choice'; label.innerHTML=`<input type="radio" name="choice" value="${i}" id="${id}"><span>${opt}</span>`; this.form.appendChild(label); }); this.confirm.style.display=''; this.confirm.disabled=false; this.contBtn.style.display='none'; this.scrim.style.display='flex'; setState(STATE.QUIZ); },
+  close(){ this.scrim.style.display='none'; setState(STATE.RUN); }
+};
+
+let correctAnswers = 0; let lives = 3; let player, coinsCollected=0, wrongAttempts=0, startTimeMs=0;
+
+// Quiz confirm → pause 10s with Continue button
+quiz.confirm.addEventListener('click', (e)=>{
+  e.preventDefault(); if(!quiz.currentQ) return;
+  const picked = quiz.form.querySelector('input[name="choice"]:checked');
+  if(!picked){ quiz.fb.textContent='Choose an answer.'; return; }
+  const idx=+picked.value; const correct = idx===quiz.currentQ.correct;
+  quiz.fb.textContent = correct ? 'Correct! ' + quiz.currentQ.why : 'Incorrect. ' + quiz.currentQ.why;
+  quiz.fb.className = 'feedback ' + (correct?'ok':'bad');
+  if (correct){ correctAnswers++; lives = Math.min(CONFIG.maxLives, lives+1); if (quiz.currentCoin){ quiz.currentCoin.collected=true; coinsCollected++; } updateHUD(); }
+  else { if (quiz.currentCoin){ quiz.currentCoin.disabled=true; } damagePlayer(); if (lives<=0){ quiz.currentCoin=null; quiz.currentQ=null; quiz.close(); return; } }
+  quiz.confirm.disabled=true; quiz.confirm.style.display='none'; quiz.contBtn.style.display='';
+  const resumeNow=()=>{ if(autoResumeTimer){ clearTimeout(autoResumeTimer); autoResumeTimer=null; } quiz.currentCoin=null; quiz.currentQ=null; quiz.contBtn.style.display='none'; quiz.close(); };
+  quiz.contBtn.onclick=resumeNow;
+  autoResumeTimer=setTimeout(()=>{ if(gameState===STATE.QUIZ) resumeNow(); }, 10000);
+});
+
+const coins = [];
+(function placeCoins(){ const spots=[[340,900-20],[720,820-20],[1010,740-20],[1400,820-20],[1730,900-20],[2100,820-20],[2430,740-20],[2790,820-20],[3160,900-20],[3540,820-20]]; for(let i=0;i<CONFIG.coinsNeeded;i++){ const [cx,cy]=spots[i]; coins.push(new Coin(cx,cy,i)); } })();
+
+/* ===========================
+   PLAYER
+   =========================== */
+class Player { constructor(){ this.w=40; this.h=52; this.x=80; this.y=CONFIG.world.floor-this.h; this.vx=0; this.vy=0; this.onGround=false; this.lastGroundMs=-1; this.lastJumpReqMs=-1; this.invulnMs=0; this.safeX=this.x; this.safeY=this.y; this.facing=1; this.animT=0; }
+  requestJump(){ this.lastJumpReqMs=nowMs(); }
+  tryJump(){ const t=nowMs(); const canCoyote=(t-this.lastGroundMs)<=CONFIG.coyoteMs; const hasBuffered=(t-this.lastJumpReqMs)<=CONFIG.bufferMs; if((this.onGround||canCoyote)&&hasBuffered){ this.vy=CONFIG.jumpVy; this.onGround=false; this.lastJumpReqMs=-99999; } }
+  update(dt){ const ax=(keys.has('left')?-1:0)+(keys.has('right')?1:0); if(ax!==0) this.facing=ax>0?1:-1; this.vx+=ax*CONFIG.moveAccel*dt; if(ax===0) this.vx*=Math.pow(CONFIG.friction, dt*1.4); this.vx=clamp(this.vx,-CONFIG.maxVX,CONFIG.maxVX); if(keys.has('jump')) this.requestJump(); this.tryJump(); this.vy+=CONFIG.gravity*dt; this.x+=this.vx*dt; this.y+=this.vy*dt; this.x=clamp(this.x,0,CONFIG.world.w-this.w); if(this.y+this.h>CONFIG.world.floor){ this.y=CONFIG.world.floor-this.h; this.vy=0; this.onGround=true; this.lastGroundMs=nowMs(); } else this.onGround=false; for(const p of platforms){ if(p.y<CONFIG.world.floor && rectOverlap(this.aabb(),p)){ if(this.vy>=0 && this.y+this.h-this.vy*dt<=p.y){ this.y=p.y-this.h; this.vy=0; this.onGround=true; this.lastGroundMs=nowMs(); } else { if(this.x+this.w/2<p.x+p.w/2) this.x=p.x-this.w-0.01; else this.x=p.x+p.w+0.01; this.vx*=0.2; } } } if(this.onGround){ this.safeX=this.x; this.safeY=this.y; } if(this.invulnMs<=0){ for(const m of monsters){ if(rectOverlap(this.aabb(),m.aabb())){ damagePlayer(); this.invulnMs=CONFIG.monsterDmgIframes; break; } } } else { this.invulnMs-=dt*16; } for(const c of coins){ if(!c.collected && !c.disabled && rectOverlap(this.aabb(), c.aabb())){ if(gameState===STATE.RUN) quiz.open(c); break; } } if(gameState===STATE.RUN && rectOverlap(this.aabb(), flag.aabb())){ youWin(); } this.animT+=dt; }
+  draw(){ const c=ctx; c.fillStyle="rgba(0,0,0,.15)"; c.beginPath(); c.ellipse(worldToScreenX(this.x+this.w/2), worldToScreenY(this.y+this.h), this.w*.45, 6, 0, 0, Math.PI*2); c.fill(); if(!playerImgReady){ const body="#6d28d9", trim="#a78bfa"; c.fillStyle=body; roundRect(c, worldToScreenX(this.x), worldToScreenY(this.y), this.w, this.h, 10); c.fill(); c.strokeStyle=trim; c.lineWidth=3; c.stroke(); c.fillStyle="#fff"; c.fillRect(worldToScreenX(this.x)+10, worldToScreenY(this.y)+12, 8, 8); c.fillRect(worldToScreenX(this.x)+24, worldToScreenY(this.y)+12, 8, 8); c.fillStyle="#111827"; c.fillRect(worldToScreenX(this.x)+12, worldToScreenY(this.y)+14, 4, 4); c.fillRect(worldToScreenX(this.x)+26, worldToScreenY(this.y)+14, 4, 4); } else { c.save(); if(this.facing<0){ c.translate(worldToScreenX(this.x+this.w/2),0); c.scale(-1,1); c.translate(-worldToScreenX(this.x+this.w/2),0); } c.drawImage(playerImg, worldToScreenX(this.x), worldToScreenY(this.y), this.w, this.h); c.restore(); } if(this.invulnMs>0){ c.fillStyle="rgba(239,68,68,.25)"; roundRect(c, worldToScreenX(this.x-2), worldToScreenY(this.y-2), this.w+4, this.h+4, 12); c.fill(); } }
+  aabb(){ return {x:this.x,y:this.y,w:this.w,h:this.h}; }
+}
+
+/* ===========================
+   COLLISIONS & HELPERS
+   =========================== */
+function rectOverlap(a,b){ return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y; }
+function roundRect(c, x, y, w, h, r){ c.beginPath(); c.moveTo(x+r, y); c.arcTo(x+w, y, x+w, y+h, r); c.arcTo(x+w, y+h, x, y+h, r); c.arcTo(x, y+h, x, y, r); c.arcTo(x, y, x+w, y, r); c.closePath(); }
+
+/* ===========================
+   DAMAGE / RESPAWN / END STATES
+   =========================== */
+function damagePlayer(){ lives--; updateHUD(); if(lives<=0){ gameOver(); setTimeout(()=>{ restart(); }, 1500); } else { player.x=player.safeX; player.y=player.safeY; player.vx=0; player.vy=0; } }
+function updateHUD(){ ui.lives.textContent = '♥'.repeat(lives); ui.coins.textContent = `${coinsCollected}/${CONFIG.coinsNeeded}`; }
+function gameOver(){ setState(STATE.OVER); const secs=((nowMs()-startTimeMs)/1000).toFixed(1); ui.goStats.innerHTML = `<div>Time: <b>${secs}s</b></div><div>Coins kept: <b>${coinsCollected}/${CONFIG.coinsNeeded}</b></div><div>Correct answers: <b>${correctAnswers}</b></div>`; }
+function youWin(){ setState(STATE.WIN); const secs=((nowMs()-startTimeMs)/1000).toFixed(1); ui.winStats.innerHTML = `<div>Time: <b>${secs}s</b></div><div>Coins kept: <b>${coinsCollected}/${CONFIG.coinsNeeded}</b></div><div>Correct answers: <b>${correctAnswers}</b></div>`; }
+
+/* ===========================
+   CAMERA & WORLD→SCREEN
+   =========================== */
+let camX = 0;
+function updateCamera(dt){ const target = clamp(player.x + player.w/2 - (canvas.width/dpr)/2, 0, CONFIG.world.w - (canvas.width/dpr)); camX = lerp(camX, target, clamp(CONFIG.cameraSmooth*dt, 0, .3)); }
+function worldToScreenX(wx){ return (wx - camX); }
+function worldToScreenY(wy){ const viewH = canvas.height / dpr; const offsetY = CONFIG.world.floor - (viewH - GROUND_PAD); return wy - offsetY; }
+
+/* ===========================
+   RENDER
+   =========================== */
+function drawBackground(){ const c=ctx; const viewW = canvas.width/dpr, viewH = canvas.height/dpr; const gy = worldToScreenY(CONFIG.world.floor); c.fillStyle = "#e5e7eb"; c.fillRect(0, gy, viewW, viewH-gy); const hill1 = "#bae6fd", hill2="#93c5fd"; c.save(); const p1=(camX*0.2)%800; c.translate(-p1,0); for(let x=-800; x<viewW+800; x+=800){ drawHill(c, x, gy-120, 800, 120, hill1); } c.restore(); c.save(); const p2=(camX*0.4)%600; c.translate(-p2,0); for(let x=-600; x<viewW+600; x+=600){ drawHill(c, x, gy-80, 600, 80, hill2); } c.restore(); c.strokeStyle = "rgba(30,58,138,.05)"; c.lineWidth=1; const grid=40; for (let x=-(camX%grid); x<viewW; x+=grid){ c.beginPath(); c.moveTo(x,0); c.lineTo(x,viewH); c.stroke(); } for (let y=0; y<viewH; y+=grid){ c.beginPath(); c.moveTo(0,y); c.lineTo(viewW,y); c.stroke(); } }
+function drawHill(c, x, y, w, h, color){ c.fillStyle=color; c.beginPath(); c.moveTo(x, y+h); c.quadraticCurveTo(x+w*0.25,y-h, x+w*0.5, y+h*0.4); c.quadraticCurveTo(x+w*0.75,y-h*0.8, x+w, y+h); c.lineTo(x+w, y+h+200); c.lineTo(x, y+h+200); c.closePath(); c.fill(); }
+function drawWorld(){ const c=ctx; for (const p of platforms){ const sx=worldToScreenX(p.x), sy=worldToScreenY(p.y); c.fillStyle="#1d4ed8"; roundRect(c, sx, sy, p.w, p.h, 6); c.fill(); c.strokeStyle="#93c5fd"; c.lineWidth=2; c.stroke(); } for (const m of monsters){ m.draw(); } for (const co of coins){ co.draw(); } flag.draw(); player.draw(); }
+
+/* ===========================
+   LOOP
+   =========================== */
+let lastTs = 0;
+function frame(ts){ requestAnimationFrame(frame); if(!lastTs) lastTs=ts; const rawDt=(ts-lastTs); lastTs=ts; const dt = clamp(rawDt/16.666, 0, 2.5); if (gameState===STATE.RUN){ player.update(dt); for (const m of monsters) m.update(dt); for (const co of coins) co.update(dt); updateCamera(dt); } ctx.save(); ctx.scale(dpr, dpr); ctx.clearRect(0,0,canvas.width/dpr, canvas.height/dpr); drawBackground(); drawWorld(); ctx.restore(); }
+
+/* ===========================
+   BOOTSTRAP
+   =========================== */
+function restart(){ lives=3; coinsCollected=0; wrongAttempts=0; correctAnswers=0; startTimeMs=nowMs(); player=new Player(); monsters.splice(0, monsters.length, new Monster(520,880-40,300,540,1.0), new Monster(1500,800-40,1340,1560,1.35), new Monster(2700,800-40,2550,2870,1.6), new Monster(3380,800-40,3300,3600,1.45) ); coins.length=0; (function placeCoinsAgain(){ const spots=[[340,900-20],[720,820-20],[1010,740-20],[1400,820-20],[1730,900-20],[2100,820-20],[2430,740-20],[2790,820-20],[3160,900-20],[3540,820-20]]; for(let i=0;i<CONFIG.coinsNeeded;i++){ const [cx,cy]=spots[i]; coins.push(new Coin(cx,cy,i)); }})(); camX=0; updateHUD(); setState(STATE.RUN); $('#quizScrim').style.display='none'; }
+
+function bufferedJump(){ if (gameState===STATE.RUN) player.requestJump(); }
+window.addEventListener('keydown', (e)=>{ if (gameState===STATE.QUIZ && e.key==='Escape'){ if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer=null; } quiz.currentCoin=null; quiz.currentQ=null; quiz.close(); } });
+
+// Initial layout + start
+resize(); restart(); requestAnimationFrame(frame);
+</script>
+</body>
+</html>
